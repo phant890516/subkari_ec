@@ -8,6 +8,8 @@ import os
 import base64
 import io
 
+from ..db import connect_db
+
 seller_bp = Blueprint('seller',__name__,url_prefix='/seller')
 # 処理方法：まず選択またはアップロードされたデータをsessionに保存され、最後にformatですべてのデータを一気にDBに登録 
 #seller TOP画面表示----------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -30,37 +32,10 @@ def seller_format():
         return redirect(url_for('login.login'))
     else:
         user_id = session.get('user_id')
-        
-    # DB接続
-        con = connect_db()
-        cur = con.cursor(dictionary=True)
-        
-        #  SQL 文章用意
-        sql = """
-            SELECT 
-                address.*             
-            FROM 
-                m_account AS account
-            LEFT JOIN 
-                m_address AS address 
-            ON 
-                account.id = address.account_id
-            WHERE 
-                account.id = %s
-                ;
-            """   
-        cur.execute(sql, (user_id,))
-        address = cur.fetchall()
-        print(address)
-    # address_content=""
-    # for key,value in address:
-    #     if address[key]:
-    #         address_content += address[key]
-    
-    return render_template('seller/seller_format.html', 
-                         user_id=user_id, 
-                         )    
-    # return render_template('seller/seller_format.html', user_id = user_id)
+
+    return render_template('seller/seller_format.html',
+                         user_id=user_id,
+                         )
 
 #画像アップロード画面----------------------------------------------------------------------------------------------------------------------------------------------------------
 @seller_bp.route('/seller/uploadImg',methods=['GET'])
@@ -106,6 +81,7 @@ def seller_upload():
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 #画像アップロード----------------------------------------------------------------------------------------------------------------------------------------------------------
+@seller_bp.route('/seller/save-images', methods=['POST'])
 def seller_save_images():
     if 'user_id' not in session:
         return jsonify({'success': False, 'error': 'ログインが必要です'}), 401
@@ -393,7 +369,7 @@ def save_product():
             print(f'画像の数: {len(files)}')
 
             # uploadsフォルダー指定、なければつくる
-            upload_folder = 'app/static/img/productImg'
+            upload_folder = os.path.join(current_app.root_path, "static", "img", "productImg")
             if not os.path.exists(upload_folder):
                 os.makedirs(upload_folder)
 
@@ -409,10 +385,10 @@ def save_product():
                         file.save(filepath)
                         print(f'画像{index}保存済み: {filename}')
 
-                        # ===== m_productimg =====
+                        # ===== m_productImg =====
                         # user_id, product_id, imgカラムと合わせる
                         cursor.execute(
-                            "INSERT INTO m_productimg (product_id, img) VALUES (%s, %s)",
+                            "INSERT INTO m_productImg (product_id, img) VALUES (%s, %s)",
                             (int(product_id), filename)
                         )
                         con.commit()
@@ -426,28 +402,36 @@ def save_product():
 
         else:
             print('画像がない')
-        
-        
+
+
         cursor.close()
         con.close()
-        
+
         #session削除
         session.pop('size_selected', None)
         session.pop('clean_selected', None)
-        
+
         return jsonify({
             'success': True,
             'message': 'DBの登録成功',
             'product_id': product_id
         }), 200
-        
+
     except mysql.connector.Error as err:
+        if 'con' in locals():
+            con.rollback()
+            cursor.close()
+            con.close()
         return jsonify({
             'success': False,
             'message': f'DBエラー: {str(err)}'
         }), 500
-        
+
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cursor.close()
+            con.close()
         return jsonify({
             'success': False,
             'message': f'わからないエラー: {str(e)}'
@@ -550,9 +534,9 @@ def save_product_draft():
         
         #====== size登録の処理 ==============================================================================================================
         #今のtab確認
-        active_tab = session.get('active_tab')
+        active_tab = session.get('active_tab', 'tops')
         size_selected = session.get('size_selected', {})
-        
+
         # tops bottomsの判断######################################################
         if active_tab == 'tops':
             sql = """
@@ -570,8 +554,8 @@ def save_product_draft():
                 size_selected.get('bodyLength'),
                 size_selected.get('notes'),
             )
-            
-        if active_tab =="bottoms":
+
+        else:
             sql = """
                 INSERT INTO m_bottomssize (
                     product_id, hip, totalLength, rise, inseam, waist, thighWidth, hemWidth, skirtLength, notes
@@ -636,7 +620,7 @@ def save_product_draft():
             print(f'画像の数: {len(files)}')
 
             # uploadsフォルダー指定、なければつくる
-            upload_folder = 'app/static/img/productImg'
+            upload_folder = os.path.join(current_app.root_path, "static", "img", "productImg")
             if not os.path.exists(upload_folder):
                 os.makedirs(upload_folder)
 
@@ -652,10 +636,10 @@ def save_product_draft():
                         file.save(filepath)
                         print(f'画像{index}保存済み: {filename}')
 
-                        # ===== m_productimg =====
+                        # ===== m_productImg =====
                         # user_id, product_id, imgカラムと合わせる
                         cursor.execute(
-                            "INSERT INTO m_productimg (product_id, img) VALUES (%s, %s)",
+                            "INSERT INTO m_productImg (product_id, img) VALUES (%s, %s)",
                             (int(product_id), filename)
                         )
                         con.commit()
@@ -669,27 +653,35 @@ def save_product_draft():
 
         else:
             print('画像がない')
-        
+
         cursor.close()
         con.close()
-        
+
         #session削除
         session.pop('size_selected', None)
         session.pop('clean_selected', None)
-        
+
         return jsonify({
             'success': True,
             'message': '下書きDBの登録成功',
             'product_id': product_id
         }), 200
-        
+
     except mysql.connector.Error as err:
+        if 'con' in locals():
+            con.rollback()
+            cursor.close()
+            con.close()
         return jsonify({
             'success': False,
             'message': f'DBエラー: {str(err)}'
         }), 500
-        
+
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cursor.close()
+            con.close()
         return jsonify({
             'success': False,
             'message': f'わからないエラー: {str(e)}'
@@ -716,7 +708,7 @@ def seller_products():
             FROM 
                 m_product AS p
             LEFT JOIN 
-                m_productimg AS m 
+                m_productImg AS m 
             ON 
                 p.id = m.product_id
             WHERE 
@@ -736,7 +728,7 @@ def seller_products():
             FROM 
                 m_product AS p
             LEFT JOIN 
-                m_productimg AS m 
+                m_productImg AS m 
             ON 
                 p.id = m.product_id
             WHERE 
@@ -777,7 +769,7 @@ def seller_draft():
             FROM 
                 m_product AS p
             LEFT JOIN 
-                m_productimg AS m 
+                m_productImg AS m 
             ON 
                 p.id = m.product_id
             WHERE 
@@ -797,7 +789,7 @@ def seller_draft():
             FROM 
                 m_product AS p
             LEFT JOIN 
-                m_productimg AS m 
+                m_productImg AS m 
             ON 
                 p.id = m.product_id
             WHERE 
@@ -815,19 +807,14 @@ def seller_draft():
         #出品商品の表示 products={product_id:2, customer_id:1, status:2, ...}
       
             
-    return render_template('seller/seller_draft.html', products=products, recent=recent, user_id = user_id)  
- 
+    return render_template('seller/seller_draft.html', products=products, recent=recent, user_id = user_id)
+
 #データセンター覧画面----------------------------------------------------------------------------------------------------------------------------------------------------------
-# @seller_bp.route('/datacenter',methods=['GET'])
-# def datacenter():
+@seller_bp.route('/datacenter',methods=['GET'])
+def datacenter():
     if 'user_id' not in session:
-        user_id = None
         return redirect(url_for('login.login'))
-    else:
-        user_id = session.get('user_id')
-    
-      
-            
+    user_id = session.get('user_id')
     return render_template('seller/seller_datacenter.html', user_id = user_id)
 
 #商品アップデート画面----------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1167,7 +1154,7 @@ def update_product():
             print(f'画像の数: {len(files)}')
 
             # uploadsフォルダー指定、なければつくる
-            upload_folder = 'app/static/img/productImg'
+            upload_folder = os.path.join(current_app.root_path, "static", "img", "productImg")
             if not os.path.exists(upload_folder):
                 os.makedirs(upload_folder)
 
@@ -1183,10 +1170,10 @@ def update_product():
                         file.save(filepath)
                         print(f'画像{index}保存済み: {filename}')
 
-                        # ===== m_productimg =====
+                        # ===== m_productImg =====
                         # user_id, product_id, imgカラムと合わせる
                         cursor.execute(
-                            "INSERT INTO m_productimg (product_id, img) VALUES (%s, %s)",
+                            "INSERT INTO m_productImg (product_id, img) VALUES (%s, %s)",
                             (int(product_id), filename)
                         )
                         con.commit()
@@ -1200,28 +1187,36 @@ def update_product():
 
         else:
             print('画像がない')
-        
+
         cursor.close()
         con.close()
-        
+
         #session削除
         session.pop('size_selected', None)
         session.pop('clean_selected', None)
         session.pop('edit_product_id', None)
-        
+
         return jsonify({
             'success': True,
             'message': 'DBの登録成功',
             'product_id': product_id
         }), 200
-        
+
     except mysql.connector.Error as err:
+        if 'con' in locals():
+            con.rollback()
+            cursor.close()
+            con.close()
         return jsonify({
             'success': False,
             'message': f'DBエラー: {str(err)}'
         }), 500
-        
+
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cursor.close()
+            con.close()
         return jsonify({
             'success': False,
             'message': f'わからないエラー: {str(e)}'
@@ -1249,9 +1244,9 @@ def delete_product(product_id):
         """
         cursor.execute(sql,(product_id,))
         status = cursor.fetchone()
-        if status['status'] =="取引完了" or status['status'] is None: 
+        if status is None or status['status'] =="取引完了" or status['status'] is None:
             # 画像
-            cursor.execute("DELETE FROM m_productimg WHERE product_id = %s", (product_id,))
+            cursor.execute("DELETE FROM m_productImg WHERE product_id = %s", (product_id,))
             
             # サイズ
             cursor.execute("DELETE FROM m_topssize WHERE product_id = %s", (product_id,))
@@ -1275,18 +1270,10 @@ def delete_product(product_id):
             con.close()
             return jsonify({'success':False,'message':'取引中は削除できません'})
         return jsonify({'success': True, 'message': '商品を削除しました'}), 200
-    
-    except Exception as e:
-        return jsonify({'success': False, 'message': f'エラー: {str(e)}'}), 500
-    
 
-#DB設定------------------------------------------------------------------------------------------------------------------------------------------------------------------
-def connect_db():
-    con=mysql.connector.connect(
-        host = 'localhost',
-        user = 'root',
-        passwd = '',
-        db ='db_subkari',
-        
-    )
-    return con
+    except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cursor.close()
+            con.close()
+        return jsonify({'success': False, 'message': f'エラー: {str(e)}'}), 500

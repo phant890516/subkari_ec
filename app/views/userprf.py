@@ -2,19 +2,11 @@ from flask import Blueprint , render_template ,request,make_response,redirect,ur
 from PIL import Image
 from werkzeug.utils import secure_filename
 from datetime import datetime , timedelta
-import mysql.connector
 import json
 import os
 
-#DB設定------------------------------------------------------------------------------------------------------------------------------------------------------------------
-def connect_db():
-    con=mysql.connector.connect(
-        host = 'localhost',
-        user = 'root',
-        passwd = '',
-        db ='db_subkari'
-    )
-    return con
+from ..db import connect_db
+
 #------------------------------------------------------------------------------------------------------------------------------------------------------
 #ユーザー情報を取得する ------------------------------------------------------------------------------------
 #引数として受け取ったidを持つユーザーの情報を取得
@@ -24,6 +16,8 @@ def get_user_info(id):
     cur = con.cursor(dictionary=True)
     cur.execute(sql, (id,))  # ← タプルで渡す！
     user_info = cur.fetchone()
+    cur.close()
+    con.close()
     return user_info
 
 
@@ -72,9 +66,9 @@ def get_transaction_info(id):
     #小数点型にしてから四捨五入
     else:
         evaluation = {"評価":0}
-        
 
-
+    cur.close()
+    con.close()
 
     return evaluation,evaluationCount,follows,followers,products
 
@@ -115,7 +109,7 @@ def userprf():
         return redirect(url_for('login.login'))
     else:
         user_id = session.get('user_id')
-    id=request.form.get("id")
+    id=request.values.get("id")
     
     #user情報を取得
     user_info=get_user_info(id)

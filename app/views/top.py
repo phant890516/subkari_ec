@@ -2,10 +2,11 @@ from flask import Blueprint, render_template, request, make_response, redirect, 
 from PIL import Image
 from werkzeug.utils import secure_filename
 from datetime import datetime , timedelta
-import mysql.connector
 import math
 import json
 import os
+
+from ..db import connect_db
 
 
 # /app/views/top.py のファイルの先頭に追加
@@ -39,12 +40,11 @@ DUMMY_PRODUCTS = [
 @top_bp.route('/')
 def guest_index():
     if 'user_id' in session:
-        user_id = session.get('user_id')
         # エンドポイントは 'top.member_index'
-        resp = make_response(redirect(url_for('top.member_index')))
-    else :
-        user_id = None
-    
+        return redirect(url_for('top.member_index'))
+
+    user_id = None
+
     con = connect_db()
     cur = con.cursor(dictionary=True)
 
@@ -59,7 +59,7 @@ def guest_index():
             b.name AS brand,
             (
                 SELECT m2.img 
-                FROM m_productimg AS m2
+                FROM m_productImg AS m2
                 WHERE m2.product_id = p.id
                 ORDER BY m2.id ASC
                 LIMIT 1
@@ -113,11 +113,10 @@ def guest_index():
 def member_index():
     if 'user_id' not in session:
         # エンドポイントは 'login.login'
-        resp = make_response(url_for('login.login'))
-        user_id = None
-    else:
-        user_id = session.get('user_id')
-        
+        return redirect(url_for('login.login'))
+
+    user_id = session.get('user_id')
+
     con = connect_db()
     cur = con.cursor(dictionary=True)
 
@@ -132,7 +131,7 @@ def member_index():
             b.name AS brand,
             (
                 SELECT m2.img 
-                FROM m_productimg AS m2
+                FROM m_productImg AS m2
                 WHERE m2.product_id = p.id
                 ORDER BY m2.id ASC
                 LIMIT 1
@@ -186,11 +185,10 @@ def member_index():
 def category_products(category):
     if 'user_id' not in session:
         # エンドポイントは 'login.login'
-        resp = make_response(url_for('login.login'))
-        user_id = None
-    else:
-        user_id = session.get('user_id')
-    
+        return redirect(url_for('login.login'))
+
+    user_id = session.get('user_id')
+
     con = connect_db()
     cur = con.cursor(dictionary=True)
     cur.execute("""
@@ -203,7 +201,7 @@ def category_products(category):
             c.name AS category,
              (
                 SELECT m2.img 
-                FROM m_productimg AS m2
+                FROM m_productImg AS m2
                 WHERE m2.product_id = p.id
                 ORDER BY m2.id ASC
                 LIMIT 1
@@ -271,7 +269,7 @@ def for_products(for_value):
     cur = con.cursor(dictionary=True)
 
     sql = """
-        SELECT 
+        SELECT
             p.id,
             p.name,
             p.rentalPrice,
@@ -279,10 +277,15 @@ def for_products(for_value):
             p.`for`,
             c.name AS category,
             b.name AS brand,
-            m.img AS image_path
+            (
+                SELECT m2.img
+                FROM m_productImg AS m2
+                WHERE m2.product_id = p.id
+                ORDER BY m2.id ASC
+                LIMIT 1
+            ) AS image_path
         FROM m_product AS p
         LEFT JOIN m_brand AS b ON p.brand_id = b.id
-        LEFT JOIN m_productimg AS m ON p.id = m.product_id
         LEFT JOIN m_category AS c ON p.category_id = c.id
         WHERE p.`for` = %s
         AND
@@ -343,18 +346,22 @@ def brand_products(brand_name):
     cur = con.cursor(dictionary=True)
 
     sql = """
-        SELECT 
+        SELECT
             p.id,
-            p.name,
             p.name,
             p.rentalPrice,
             p.purchasePrice,
             c.name AS category,
             b.name AS brand,
-            m.img AS image_path
+            (
+                SELECT m2.img
+                FROM m_productImg AS m2
+                WHERE m2.product_id = p.id
+                ORDER BY m2.id ASC
+                LIMIT 1
+            ) AS image_path
         FROM m_product AS p
         LEFT JOIN m_brand AS b ON p.brand_id = b.id
-        LEFT JOIN m_productimg AS m ON p.id = m.product_id
         LEFT JOIN m_category AS c ON p.category_id = c.id
         WHERE b.name = %s
         AND
@@ -470,7 +477,7 @@ def search():
         FROM m_product AS p
         LEFT JOIN m_brand AS b
         ON p.brand_id = b.id
-        LEFT JOIN m_productimg AS i
+        LEFT JOIN m_productImg AS i
         ON p.id = i.product_id
         WHERE (%s = '' OR p.name LIKE %s)
         AND
@@ -499,7 +506,7 @@ def search():
             i.img
         FROM m_product AS p
         LEFT JOIN m_brand AS b ON p.brand_id = b.id
-        LEFT JOIN m_productimg AS i ON p.id = i.product_id
+        LEFT JOIN m_productImg AS i ON p.id = i.product_id
         WHERE (%s = '' OR p.name LIKE %s)
         AND
             p.draft = 0
@@ -548,15 +555,5 @@ def product_details():
         user_id = None
 
     # 'top/search_product.html' テンプレートをレンダリング
-    resp = make_response(render_template('products/search_product.html', user_id=user_id))
+    resp = make_response(render_template('top/search_product.html', user_id=user_id))
     return resp
-
-# DB設定 (使用しないが元のコードに残す)
-def connect_db():
-    con=mysql.connector.connect(
-        host = 'localhost',
-        user = 'root',
-        passwd = '',
-        db ='db_subkari'
-    )
-    return con

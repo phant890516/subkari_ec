@@ -6,7 +6,9 @@ import mysql.connector
 import json
 import os
 import random
+import math
 
+from ..db import connect_db
 
 
 # Blueprintの設定
@@ -145,22 +147,14 @@ def get_product_info(product_id):
 #レンタル情報を計算する関数 ------------------------------------------------------------------------------------
 def calculate_rental_price(product_id):
 
-    try:
-        con = connect_db()
-        cur = con.cursor(dictionary=True)
-
-        # 商品情報を取得
-        product = get_product_info(product_id)
-
-    except mysql.connector.Error as err:
-        print(f"データベースエラー: {err}")
-    finally:
-        if con and con.is_connected():
-            cur.close()
-            con.close()
+    # 商品情報を取得
+    product = get_product_info(product_id)
 
     # 2. 期間ごとの合計金額を計算し、辞書として保存する
     calculated_prices = {}
+
+    if product is None:
+        return calculated_prices
 
     # 1. レンタル単価を取得（数値型に変換）
     if( product['rentalFlg'] == 0):
@@ -320,7 +314,7 @@ def get_product_images(product_id):
         #商品画像
         sql_images = """
             SELECT img
-            FROM m_productimg
+            FROM m_productImg
             WHERE product_id = %s;
         """
         cur.execute(sql_images,(product_id,))
@@ -535,15 +529,62 @@ def search_result():
     user_id = session.get('user_id')
     products = []
 
+    search_query = request.args.get('keyword', '').strip()
+    page = int(request.args.get('page', 1))
+    limit = 20
+    offset = (page - 1) * limit
+
+    total_pages = 1
+
     # DBに接続して商品情報を取得
     con = None
     try:
         con = connect_db()
         cur = con.cursor(dictionary=True)  # 辞書形式で取得
-        sql = "SELECT id, name, brand, price, image_path FROM m_product LIMIT 50;"
-        cur.execute(sql)
+
+        sql_count = """
+            SELECT COUNT(*) AS count
+            FROM m_product AS p
+            WHERE (%s = '' OR p.name LIKE %s)
+            AND p.draft = 0
+        """
+        cur.execute(sql_count, (search_query, f"%{search_query}%"))
+        result = cur.fetchone()
+        total_count = int(result['count']) if result else 0
+        total_pages = max(1, math.ceil(total_count / limit))
+
+        sql = """
+            SELECT
+                p.id,
+                p.name,
+                b.name AS brand,
+                p.rentalPrice,
+                p.purchasePrice,
+                i.img
+            FROM m_product AS p
+            LEFT JOIN m_brand AS b ON p.brand_id = b.id
+            LEFT JOIN m_productImg AS i ON p.id = i.product_id
+            WHERE (%s = '' OR p.name LIKE %s)
+            AND p.draft = 0
+            GROUP BY p.id
+            ORDER BY p.id DESC
+            LIMIT %s OFFSET %s
+        """
+        cur.execute(sql, (search_query, f"%{search_query}%", limit, offset))
         products = cur.fetchall()
         cur.close()
+
+        for p in products:
+            rental = p.get("rentalPrice")
+            purchase = p.get("purchasePrice")
+            if rental is not None and purchase is not None:
+                p["price"] = f"{rental:,} / {purchase:,}"
+            elif rental is not None:
+                p["price"] = rental
+            elif purchase is not None:
+                p["price"] = purchase
+            else:
+                p["price"] = 0
     except mysql.connector.Error as err:
         print(f"DB Error: {err}")
     finally:
@@ -554,7 +595,10 @@ def search_result():
     resp = make_response(render_template(
         'top/search_product.html',
         user_id=user_id,
-        products=products
+        products=products,
+        search_query=search_query,
+        current_page=page,
+        total_pages=total_pages
     ))
     return resp
 
@@ -564,131 +608,24 @@ def product_details_stub(product_id):
     # sessionからuser_idを取得
     user_id = session.get('user_id')
 
-    product = None
-    comments = []  # コメントリストを初期化
-    con = None
-    cur = None
+    # 商品情報を取得
+    product = get_product_info(product_id)
 
-    try:
-        con = connect_db()
-        cur = con.cursor(dictionary=True)
+    if not product:
+        # 商品が見つからない場合は、エラーページや404を返す
+        return render_template('error.html'), 404
 
-        # 商品情報を取得
-        product = get_product_info(product_id)
-        
-        #商品画像の情報を取得
-        images = get_product_images(product_id)
-        # sql_images = """
-        #     SELECT img
-        #     FROM m_productimg
-        #     WHERE product_id = %s;
-        # """
-        # cur.execute(sql_images,(product_id,))
-        # images = cur.fetchall()
-        # print(images)
-        #images=["img":"image1.png","img":"image2.png",...]
+    #商品画像の情報を取得
+    images = get_product_images(product_id)
 
-        #商品が見つからない場合の処理
-        # sql_img = """
-        #     SELECT
-        # """
-        # 商品が見つからなかった場合のデフォルト処理
-        # ... 省略 ...
-        if not product:
+    # コメント情報を取得
+    comments = get_comments(product_id)
 
-            
-            # 商品が見つからない場合は、エラーページや404を返すのが適切です
-            return render_template('error.html'), 404 # **ここで関数を終了させる**
+    #トップサイズ情報を取得
+    topSize = get_topsSize(product_id)
 
-        # #--レンタル期間情報を取得--
-
-        
-    
-        # コメント情報を取得
-        # 2. コメントデータと投稿者名を取得
-        # t_comments と m_account を結合し、投稿日時の降順で取得
-        sql_comments = """
-            SELECT 
-                t.content AS text, 
-                m.username AS user_name, 
-                t.account_id AS comment_acouunt_id,
-                t.createdDate
-
-            FROM 
-                t_comments t
-            JOIN 
-                m_account m ON t.account_id = m.id
-            WHERE 
-                t.product_id = %s
-            ORDER BY 
-                t.createdDate ASC;
-        """
-
-        cur.execute(sql_comments, (product_id,))
-        fetched_comments = cur.fetchall()
-
-        
-        # 3. HTMLテンプレートに渡す形式にデータを整形
-        # 商品の出品者IDと比較して、出品者かどうかを判定するフラグを追加
-        seller_id = int(product['account_id']) # m_productから取得した出品者のaccount_id
-        
-        for comment in fetched_comments:
-            is_seller = (comment['comment_acouunt_id'] == seller_id)
-            
-            # テンプレートに渡すコメントリストに追加
-            comments.append({
-                'user_name': comment['user_name'],
-                'text': comment['text'],
-                'is_seller': is_seller,
-                # 日付も表示したい場合はここで整形して渡すことも可能
-                'created_date': comment['createdDate'].strftime('%Y/%m/%d %H:%M') if comment['createdDate'] else ''
-            })
-
-        #トップサイズ情報を取得
-        sql_topSize ="""
-        SELECT
-        shoulderWidth ,bodyWidth , sleeveLength , bodyLength , notes
-        from
-        m_topsSize
-        where
-        product_id = %s;
-        """
-        cur.execute(sql_topSize, (product_id,))
-        topSize = cur.fetchone()
-
-
-        #ボトムスサイズ情報を取得
-        sql_bottomsSize = """
-        SELECT
-        hip 
-        , totalLength 
-        , rise 
-        , inseam 
-        , waist 
-        , thighWidth 
-        , hemWidth 
-        , skirtLength
-        , notes
-
-        from
-        m_bottomsSize
-
-        where
-        product_id = %s;
-        """
-        cur.execute(sql_bottomsSize, (product_id,))
-        bottomsSize = cur.fetchone()
-
-
-       
-    except mysql.connector.Error as err:
-        print(f"データベースエラー: {err}")
-
-    finally:
-        if con and con.is_connected():
-            cur.close()
-            con.close()
-
+    #ボトムスサイズ情報を取得
+    bottomsSize = get_bottomsSize(product_id)
 
     #レンタル価格計算
     calculated_prices = calculate_rental_price(product_id)
@@ -1108,6 +1045,9 @@ def transaction_complete():
     #商品情報を取得
     product = get_product_info(product_id)
 
+    if not product:
+        return render_template('error.html'), 404
+
     # get_product_info()で取得した商品の販売者ID
     seller_id = product['account_id']
     addressId = int(addressId)
@@ -1116,7 +1056,7 @@ def transaction_complete():
     shipping_flg = False
     received_flg = False
 
-    
+
     # dbへの登録処理
     try:
         con = connect_db()
@@ -1131,9 +1071,15 @@ def transaction_complete():
         """
         cur.execute(sql_address, (addressId,))
         address = cur.fetchone()
+
+        if not address:
+            cur.close()
+            con.close()
+            return render_template('error.html'), 404
+
         shippingAddress = f"{address['pref']} {address['address1']} {address['address2']} {address['address3']}"
 
-        
+
 
         #購入情報をt_purchaseテーブルに登録
         sql_purchase="""
@@ -1170,6 +1116,7 @@ def transaction_complete():
 
     except mysql.connector.Error as err:
         print(f"データベースエラー: {err}")
+        return render_template('error.html'), 500
 
     finally:
         if con and con.is_connected():
@@ -1191,14 +1138,4 @@ def rental_complete():
         
 
     return render_template("purchase/rental_complete.html", user_id=user_id)
-
-# DB接続設定
-def connect_db():
-    con = mysql.connector.connect(
-        host='localhost',
-        user='root',
-        passwd='',
-        db='db_subkari'
-    )
-    return con
 

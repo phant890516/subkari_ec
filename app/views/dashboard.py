@@ -1,21 +1,11 @@
-from flask import Flask
 from flask import render_template,Blueprint
-import mysql.connector
 #テストデータを入れての検証はまだ
 #passの概念理解してない
 #まだ未完成許して
 
 dashboard_bp = Blueprint('dashboard',__name__,url_prefix='/dashboard')
 
-#DB設定------------------------------------------------------------------------------------------------------------------------------------------------------------------
-def connect_db():
-    con=mysql.connector.connect(
-        host = 'localhost',
-        user = 'root',
-        passwd = '',
-        db ='db_subkari'
-    )
-    return con
+from ..db import connect_db
 
 #routeの初期化コード、ルーティング（URLと関数の対応）や設定の登録など、すべてこの app を通じて行います。__init__.pyだけに書いている
 # app=Flask(__name__)        #アプリケーションの大枠を生成

@@ -5,6 +5,9 @@ from datetime import datetime , timedelta
 import mysql.connector
 import json
 import os
+from werkzeug.security import generate_password_hash, check_password_hash
+
+from ..db import connect_db
 
 login_bp = Blueprint('login', __name__, url_prefix='/login')
 
@@ -52,10 +55,11 @@ def login_auth():
     for key,value in account.items():
         if not value:
             ecnt+=1
-    #空欄あり、登録できない      
+    #空欄あり、登録できない
     if ecnt !=0:
-        return render_template('login/login.html',account=account)
-    
+        error_message = "メールアドレスとパスワードを入力してください"
+        return render_template('login/login.html',account=account,error_message = error_message)
+
     # 入力した資料がデータベースに存在するかどうかを確認
     sql = "SELECT * FROM m_account WHERE mail = %s;"
     con=connect_db()
@@ -63,11 +67,13 @@ def login_auth():
     cur.execute(sql,(account['mail'],))
     # ここで確認
     userExist = cur.fetchone()
+    cur.close()
+    con.close()
     #ユーザーが存在しないまたはパスワードが一致しない
-    if not userExist or userExist['password'] != account['password']:
+    if not userExist or not check_password_hash(userExist['password'], account['password']):
         error_message = "パスワードまたは確認用パスワードが違います"
         return render_template('login/login.html',account=account,error_message = error_message)
-    
+
     #登録成功の処理
     session['user_id'] = userExist['id']
 
@@ -139,8 +145,7 @@ def register_user_complete():
     # 入力確認
     if account['password'] != account['password_confirm']:
         error = "パスワードまたは確認用パスワードが違います"
-        # return render_template('login/new_account.html', error=error, account=account)
-        return redirect(url_for('login.show_register_user', error=error, account=account))
+        return redirect(url_for('login.show_register_user', error=error))
         
     
     
@@ -170,8 +175,7 @@ def register_user_complete():
 
         cur.close()
         con.close()
-        # return render_template('login/new_account.html', error=error, error_same=error_same)
-        return redirect(url_for('login.show_register_user', error=error, error_same=error_same))
+        return redirect(url_for('login.show_register_user', error_same=error_same))
     
     
 
@@ -315,7 +319,7 @@ ACCOUNT_SCHEMA = {
 }
 
 #入力フォーム確認-電話番号や住所
-@login_bp.route("register_user/form_complete", methods=["POST"])
+@login_bp.route("/register_user/form_complete", methods=["POST"])
 def registration_form_complete():
 
     # session['registration_data'] = None
@@ -387,8 +391,6 @@ def registration_form_complete():
         #現在のフォームデータ (住所など) を取得
         new_form_data = dict(form_data)
 
-        session['registration_data'] = dict(form_data)
-
         #二つの辞書を結合し、新しいデータで古いデータを更新/追加する
         existing_data.update(new_form_data)
 
@@ -412,7 +414,7 @@ def show_phone_verification():
 
 
 #SMS確認
-@login_bp.route("register_user/phone_auth", methods=["POST"])
+@login_bp.route("/register_user/phone_auth", methods=["POST"])
 def phone_auth():
 
     # セッション確認
@@ -423,7 +425,7 @@ def phone_auth():
 
 
 #SMS再送
-@login_bp.route("register_user/phone_auth_resend", methods=["POST"])
+@login_bp.route("/register_user/phone_auth_resend", methods=["POST"])
 def phone_auth_resend():
 
     # セッション確認
@@ -433,7 +435,7 @@ def phone_auth_resend():
     return render_template('login/Phone_verification.html')
 
 #本人確認-登録完了
-@login_bp.route("register_user/verification", methods=["POST"])
+@login_bp.route("/register_user/verification", methods=["POST"])
 def verification():
     # セッション確認
     if 'registration_data' not in session:
@@ -460,7 +462,7 @@ def verification():
     # m_account 用のデータ
     account_data = (
         all_data.get('mail'),
-        all_data.get('password'), 
+        generate_password_hash(all_data.get('password')),
         all_data.get('username'),
         all_data.get('lastName'),
         all_data.get('firstName'),
@@ -511,10 +513,8 @@ def verification():
 
         cur.close()
         con.close()
-        error = {}
-        error_same = {}
 
-        return redirect(url_for('login.show_register_user'))
+        return redirect(url_for('login.show_register_user', error_same="このメールアドレスは既に使用されています"))
 
 
 
@@ -523,34 +523,38 @@ def verification():
 
     #--db登録--
 
-
-    con = None  # データベース接続オブジェクトを初期化
-    cur = None  # カーソルオブジェクトを初期化
-
     con = connect_db()
     cur = con.cursor()
-    # 3. m_account への登録 (まず親テーブルから)
-    sql_account = """
-    INSERT INTO m_account 
-    (mail, password, userName, lastName, firstName, lastNameKana, firstNameKana, birthday, tel, smoker, profileImage)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'default_profile.jpg');
-    """
-    cur.execute(sql_account, account_data)
-    con.commit()
+    try:
+        # 3. m_account への登録 (まず親テーブルから)
+        sql_account = """
+        INSERT INTO m_account
+        (mail, password, userName, lastName, firstName, lastNameKana, firstNameKana, birthday, tel, smoker, profileImage)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'default_profile.jpg');
+        """
+        cur.execute(sql_account, account_data)
 
-    # 4. 登録されたアカウントのIDを取得 (m_addressで必要)
-    new_account_id = cur.lastrowid
+        # 4. 登録されたアカウントのIDを取得 (m_addressで必要)
+        new_account_id = cur.lastrowid
 
-    # 5. m_address への登録 (子テーブル)
-    sql_address = """
-        INSERT INTO m_address 
-        (account_id, zip, pref, address1, address2, address3)
-        VALUES (%s, %s, %s, %s, %s, %s);
-    """
-    # account_id を address_data の先頭に追加して実行
-    full_address_data = (new_account_id,) + address_data
-    cur.execute(sql_address, full_address_data)
-    con.commit()
+        # 5. m_address への登録 (子テーブル)
+        sql_address = """
+            INSERT INTO m_address
+            (account_id, zip, pref, address1, address2, address3)
+            VALUES (%s, %s, %s, %s, %s, %s);
+        """
+        # account_id を address_data の先頭に追加して実行
+        full_address_data = (new_account_id,) + address_data
+        cur.execute(sql_address, full_address_data)
+        con.commit()
+    except mysql.connector.Error as err:
+        con.rollback()
+        cur.close()
+        con.close()
+        return render_template('login/identity_verification.html', message=f"DB登録エラー: {err}")
+
+    cur.close()
+    con.close()
 
     #アカウントIDを取得
     user_id = new_account_id
@@ -558,10 +562,6 @@ def verification():
 
     # 本人確認画像アップロード処理
     if request.method == 'POST':
-        # 実際にはセッションや認証情報から取得するユーザーID
-        # 例: user_id = session.get('user_id') 
-        # user_id = 101 # ★ 実際のユーザーIDに置き換えてください
-
         # 1. DB接続を確立
         con = None
         cur = None
@@ -659,17 +659,6 @@ def verification():
     return render_template('login/verification.html')
 #
 
-#DB設定------------------------------------------------------------------------------------------------------------------------------------------------------------------
-def connect_db():
-    con=mysql.connector.connect(
-        host = 'localhost',
-        user = 'root',
-        passwd = '',
-        db ='db_subkari'
-    )
-    return con
-    
-
 
 #password-reset----------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -715,7 +704,7 @@ def forgot_password():
         con.close()
         message = "このメールアドレスは登録されていません"
 
-        return render_template('login/forgot_password.html', message = message)
+        return render_template('login/forgot_password.html', error=None, success=None, message=message)
     
 
 
@@ -766,7 +755,7 @@ def reset_password():
             sql = "UPDATE m_account SET password = %s WHERE mail = %s;"
             
             # DBにハッシュ化されたパスワードとメールアドレスを渡す
-            cur.execute(sql, (password, email_address)) 
+            cur.execute(sql, (generate_password_hash(password), email_address))
             con.commit()
             
             # 4. 成功処理: セッションをクリア
@@ -776,6 +765,8 @@ def reset_password():
 
         except mysql.connector.Error as err:
             print(f"データベースエラー: {err}")
+            error = "データベースエラーが発生しました。"
+            return render_template('login/password_reset.html', error=error, success=success)
 
         finally:
             if con and con.is_connected():

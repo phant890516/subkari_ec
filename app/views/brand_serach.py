@@ -1,20 +1,8 @@
-from flask import Flask, render_template, Blueprint
-import mysql.connector
+from flask import render_template, Blueprint
 
-app = Flask(__name__)
+from ..db import connect_db
 
 brand_serach_bp = Blueprint('brand_serach', __name__, url_prefix='/brand')
-
-
-# DB接続初期設定
-def connect_db():
-    con = mysql.connector.connect(
-        host='localhost',
-        user='root',
-        passwd='',
-        db='db_subkari'
-    )
-    return con
 
 
 # TRAVASTOKYOのページ

@@ -2,19 +2,11 @@ from flask import Blueprint , render_template ,request,make_response,redirect,ur
 from PIL import Image
 from werkzeug.utils import secure_filename
 from datetime import datetime , timedelta
-import mysql.connector
 import json
 import os
 
-#DB設定------------------------------------------------------------------------------------------------------------------------------------------------------------------
-def connect_db():
-    con=mysql.connector.connect(
-        host = 'localhost',
-        user = 'root',
-        passwd = '',
-        db ='db_subkari'
-    )
-    return con
+from ..db import connect_db
+
 #------------------------------------------------------------------------------------------------------------------------------------------------------
 
 #価格をカンマ区切りにして返す ----------------------------------------------------
@@ -25,7 +17,7 @@ def comma(num):
     
     string1=""
     string2=""
-    if type(num)=="string":
+    if isinstance(num, str):
         num=int(num)
     tmp=num
    
@@ -50,7 +42,6 @@ def comma(num):
 def getAccountInfo():
     accountNumbers=[]                 #口座番号下位三桁を格納
     id=session["user_id"]
-    editmode=session["editmode"]
     con=connect_db()
     cur=con.cursor(dictionary=True)
     sql="select bankName,accountNumber,branchCode from t_transfer  where account_id=%s limit 3"
@@ -91,6 +82,8 @@ def get_user_info(id):
     cur = con.cursor(dictionary=True)
     cur.execute(sql, (id,))  # ← タプルで渡す！
     user_info = cur.fetchone()
+    cur.close()
+    con.close()
     return user_info
 
 
@@ -140,7 +133,8 @@ def get_transaction_info(id):
     else:
         evaluation = {"評価":0}
 
-
+    cur.close()
+    con.close()
 
     return evaluation,evaluationCount,follows,followers,products
 
@@ -175,7 +169,7 @@ mypage_bp = Blueprint('mypage', __name__, url_prefix='/mypage')
 
 
 #マイページトップ表示-----------------------------------------------------------------------------
-@mypage_bp.route("/mypage")
+@mypage_bp.route("/")
 def mypage():
     if 'user_id' not in session:
         user_id = None
@@ -278,6 +272,8 @@ def edit():
 #bankRegistration　振込口座登録ページ表示--------------------------------------------------------------
 @mypage_bp.route("/bankRegistration")
 def bankRegistration():
+    if 'user_id' not in session:
+        return redirect(url_for('login.login'))
 
     #登録されている口座数を取得
     bank_count=0
@@ -334,9 +330,11 @@ def bankComplete():
 
     #登録されているのでエラー
     if bankSame is not None:
+        cur.close()
+        con.close()
         return render_template('mypage/bankRegistration.html')
         # return render_template('mypage/bankRegistration.html',user_id=user_id)
-    
+
     accountHolder=bank_info['famillyName']+bank_info['firstName']
     #登録処理
 
@@ -345,12 +343,13 @@ def bankComplete():
     cur.execute(sql, (id,bank_info['name'],bank_info['accountType'],bank_info['branchCode'],bank_info['accountNumber'],accountHolder))          #アカウントidがわからない
     con.commit()
     cur.close()
+    con.close()
     return render_template("mypage/bankComplete.html")
     # return render_template("mypage/bankComplete.html",user_id=user_id)
 #----------------------------------------------------------------------------------------------------
 
 #bank_transfer 振込申請ページ表示---------------------------------------------------------------------
-@mypage_bp.route("mypage/transferApplication")
+@mypage_bp.route("/transferApplication")
 def transferApplication():
     if 'user_id' not in session:
         user_id = None
@@ -363,7 +362,7 @@ def transferApplication():
     return render_template("mypage/transferApplication.html",user_id=user_id,bank_info=bank_info,accountNumbers=accountNumbers,count=count,editmode=editmode)
 #---------------------------------------------------------------------------------------------------
 #transferApplication 削除ボタン表示 -----------------------------------------------------------------
-@mypage_bp.route("/transferApplication")
+@mypage_bp.route("/transferApplication/toggle")
 def editActivate():
     if 'user_id' not in session:
         user_id = None
@@ -390,7 +389,7 @@ def removeBank():
     else:
         user_id = session.get('user_id')
     #何番目が選択されたかを取得
-    bank_id = request.form.get("bank_id") 
+    bank_id = request.form.get("bank_id")
 
     id=session["user_id"]
     sql="select * from t_transfer  where account_id=%s"
@@ -399,6 +398,12 @@ def removeBank():
     cur.execute(sql,(id,))
     target=cur.fetchall()
     #選択された口座のidを取得
+    if bank_id is None or not bank_id.isdigit() or int(bank_id) >= len(target):
+        cur.close()
+        con.close()
+        bank_info,accountNumbers,count=getAccountInfo()
+        editmode=session.get("editmode")
+        return render_template("mypage/transferApplication.html",user_id=user_id,bank_info=bank_info,accountNumbers=accountNumbers,count=count,editmode=editmode)
     target_id=target[int(bank_id)]["id"]
 
     #削除
@@ -450,7 +455,7 @@ def transferAmount():
 
 
 #金額確定ページ------------------------------------------------------------------------------------
-@mypage_bp.route("/mypage/amountComp")
+@mypage_bp.route("/amountComp")
 def amountComp():
     return render_template("mypage/amountComp.html")
 #---------------------------------------------------------------------------------------------------
@@ -498,12 +503,6 @@ def transferHistory():
         return redirect(url_for('login.login'))
     else:
         user_id = session.get('user_id')
-    con=connect_db()
-    cur=con.cursor(dictionary=True)
-    sql="select  from t_transaction t inner join m_product p on t.product_id=p.id where t.seller_id=%s and t.status='取引完了'"
-
-    #売上履歴を取得
-    #売上履歴は取引テーブルでステータスが取引完了のものを取得
     return render_template("mypage/transferHistory.html" ,  user_id=user_id)
 #------------------------------------------------------------------------------------------------
 
@@ -624,7 +623,7 @@ def likes():
         MIN(i.img) AS image_path
     FROM t_favorite f
     JOIN m_product p ON f.product_id = p.id
-    LEFT JOIN m_productimg i ON p.id = i.product_id
+    LEFT JOIN m_productImg i ON p.id = i.product_id
     WHERE f.account_id = %s
     GROUP BY p.id, p.name, p.purchasePrice, p.rentalPrice, p.purchaseFlg, p.rentalFlg;
 """

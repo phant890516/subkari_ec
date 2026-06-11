@@ -2,9 +2,10 @@ from flask import Blueprint, render_template, request, make_response, redirect, 
 from PIL import Image
 from werkzeug.utils import secure_filename
 from datetime import datetime, timedelta
-import mysql.connector
 import json
 import os
+
+from ..db import connect_db
 
 deal_bp = Blueprint('deal', __name__, url_prefix='/deal')
 
@@ -36,7 +37,7 @@ def deal():
             FROM 
                 m_product AS p
             LEFT JOIN 
-                m_productimg AS m 
+                m_productImg AS m 
             ON 
                 p.id = m.product_id
             LEFT JOIN 
@@ -61,7 +62,7 @@ def deal():
             FROM 
                 m_product AS p
             LEFT JOIN 
-                m_productimg AS m 
+                m_productImg AS m 
             ON 
                 p.id = m.product_id
             LEFT JOIN 
@@ -113,7 +114,7 @@ def deal_list(transaction_id):
         ON
             t.product_id = p.id
         LEFT JOIN 
-            m_productimg AS m
+            m_productImg AS m
         ON
             t.product_id = m.product_id
         WHERE 
@@ -156,13 +157,13 @@ def deal_list(transaction_id):
         transaction['benefit'] = benefit
         
     if transaction['situation'] == 'レンタル':
-        charge = int(transaction['rentalPrice'])*0.1
-        benefit = int(transaction['rentalPrice']) - charge
+        charge = int(transaction.get('rentalPrice') or 0)*0.1
+        benefit = int(transaction.get('rentalPrice') or 0) - charge
         transaction['charge'] = charge
         transaction['benefit'] = benefit
-        
+
     print(transaction)
-    
+
     return render_template('deal/deal_detail.html', transaction = transaction,comments = comments, user_id = user_id)
 
 # 取引商品詳細の表示（出品側） ----------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -193,7 +194,7 @@ def deal_list_seller(transaction_id):
         ON
             t.product_id = p.id
         LEFT JOIN 
-            m_productimg AS m
+            m_productImg AS m
         ON
             t.product_id = m.product_id
         WHERE 
@@ -235,13 +236,13 @@ def deal_list_seller(transaction_id):
         transaction['benefit'] = benefit
         
     if transaction['situation'] == 'レンタル':
-        charge = int(transaction['rentalPrice'])*0.1
-        benefit = int(transaction['rentalPrice']) - charge
+        charge = int(transaction.get('rentalPrice') or 0)*0.1
+        benefit = int(transaction.get('rentalPrice') or 0) - charge
         transaction['charge'] = charge
         transaction['benefit'] = benefit
-        
+
     print(transaction)
-    
+
     return render_template('deal/deal_seller_detail.html', transaction = transaction,comments = comments, user_id = user_id)
 
 # 出品者資料の取得--------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -365,11 +366,15 @@ def deal_list_imageUpload(transaction_id):
                              transaction = transaction)
     
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         error = f"ファイルの保存に失敗しました: {str(e)}"
-        return render_template('deal/deal_detail.html', 
-                             upload_success=False, 
-                             error=error, 
-                             user_id=user_id)    
+        return render_template('deal/deal_detail.html',
+                             upload_success=False,
+                             error=error,
+                             user_id=user_id)
 # received取引詳細の画像添付 ----------------------------------------------------------------------------------------------------------------------------------------------------------
 @deal_bp.route('/list/received/imageUpload/<int:transaction_id>', methods=['POST'])
 def deal_list_received_imageUpload(transaction_id):
@@ -438,11 +443,15 @@ def deal_list_received_imageUpload(transaction_id):
         }), 200
     
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         return jsonify({
             'success': False,
             'error': f'ファイルの保存に失敗しました: {str(e)}'
         }), 500
-        
+
 # 出品者 received取引詳細の画像添付 ----------------------------------------------------------------------------------------------------------------------------------------------------------
 @deal_bp.route('/list/returnReceived/imageUpload/<int:transaction_id>', methods=['POST'])
 def deal_list_returnReceived_imageUpload(transaction_id):
@@ -499,11 +508,15 @@ def deal_list_returnReceived_imageUpload(transaction_id):
         }), 200
     
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         return jsonify({
             'success': False,
             'error': f'ファイルの保存に失敗しました: {str(e)}'
         }), 500
-        
+
 # shipping取引詳細の画像添付 ----------------------------------------------------------------------------------------------------------------------------------------------------------
 @deal_bp.route('/list/shipping/imageUpload/<int:transaction_id>', methods=['POST'])
 def deal_list_shipping_imageUpload(transaction_id):
@@ -566,11 +579,15 @@ def deal_list_shipping_imageUpload(transaction_id):
             'filename': filename
         }), 200
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         error = f"ファイルの保存に失敗しました: {str(e)}"
-        return render_template('deal/deal_detail.html', 
-                             upload_success=False, 
-                             error=error, 
-                             user_id=user_id)  
+        return render_template('deal/deal_detail.html',
+                             upload_success=False,
+                             error=error,
+                             user_id=user_id)
 
 # Return shipping取引詳細の画像添付 ----------------------------------------------------------------------------------------------------------------------------------------------------------
 @deal_bp.route('/list/return/imageUpload/<int:transaction_id>', methods=['POST'])
@@ -634,12 +651,16 @@ def deal_list_return_imageUpload(transaction_id):
             'filename': filename
         }), 200
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         error = f"ファイルの保存に失敗しました: {str(e)}"
-        return render_template('deal/deal_detail.html', 
-                             upload_success=False, 
-                             error=error, 
-                             user_id=user_id)  
-                 
+        return render_template('deal/deal_detail.html',
+                             upload_success=False,
+                             error=error,
+                             user_id=user_id)
+
 # 評価 ----------------------------------------------------------------------------------------------------------------------------------------------------------
 @deal_bp.route('/evaluation', methods=['POST'])
 def evaluation():
@@ -655,20 +676,37 @@ def evaluation():
     try:
         # DB操作
         con = connect_db()
-        cur = con.cursor()
-        
+        cur = con.cursor(dictionary=True)
+
+        # 取引相手（評価対象）を取得
+        cur.execute("SELECT customer_id, seller_id FROM t_transaction WHERE id = %s", (transaction_id,))
+        transaction = cur.fetchone()
+        if not transaction:
+            cur.close()
+            con.close()
+            return {'error': '取引が見つかりません'}, 404
+
+        if transaction['customer_id'] == user_id:
+            recipient_id = transaction['seller_id']
+        else:
+            recipient_id = transaction['customer_id']
+
         sql = """
-            INSERT INTO t_evaluation (transaction_id, score, evaluationTime, recipient_id) 
+            INSERT INTO t_evaluation (transaction_id, score, evaluationTime, recipient_id)
             VALUES (%s, %s, %s, %s)
         """
-        cur.execute(sql, (transaction_id, evaluation_rating, datetime.now(), user_id))
-    
+        cur.execute(sql, (transaction_id, evaluation_rating, datetime.now(), recipient_id))
+
         con.commit()
         cur.close()
         con.close()
 
         return {'success': True, 'message': '評価しました'}
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         return {'error': str(e)}, 500
 # comment ----------------------------------------------------------------------------------------------------------------------------------------------------------
 # 既に存在するcommentsの取り処理
@@ -723,6 +761,10 @@ def get_comments():
         return jsonify(comments_list), 200
     
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         print(f'Error getting comments: {str(e)}')
         return jsonify({'success': False, 'message': str(e)}), 500
 
@@ -772,15 +814,9 @@ def add_comment():
         }), 200
     
     except Exception as e:
+        if 'con' in locals():
+            con.rollback()
+            cur.close()
+            con.close()
         print(f'Error adding comment: {str(e)}')
         return jsonify({'success': False, 'message': str(e)}), 500
-
-#DB設定------------------------------------------------------------------------------------------------------------------------------------------------------------------
-def connect_db():
-    con=mysql.connector.connect(
-        host = 'localhost',
-        user = 'root',
-        passwd = '',
-        db ='db_subkari'
-    )
-    return con
